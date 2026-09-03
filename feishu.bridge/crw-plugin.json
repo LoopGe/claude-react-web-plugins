@@ -9,7 +9,7 @@
   "engines": { "claudeReactWeb": "^0.6.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs" },
   "activationEvents": ["onStartup"],
-  "permissions": ["sessions.read", "sessions.send", "storage", "secrets.read", "secrets.write"],
+  "permissions": ["sessions.read", "sessions.send", "storage"],
   "contributes": {
     "commands": [
       { "id": "feishu.bridge.status", "title": "Feishu Bridge: Status", "category": "global", "icon": "info" }

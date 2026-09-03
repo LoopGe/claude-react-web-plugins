@@ -27,6 +27,7 @@ describe('StreamRouter', () => {
     r.handleSessionEvent({ kind: 'message', sessionId: 's1', message: { type: 'result' } })
     expect(onReply).toHaveBeenCalledTimes(1)
     expect(onReply.mock.calls[0][0]).toBe('Hello world')
+    expect(onReply.mock.calls[0][1]).toBe('s1')
   })
 
   it('ignores non-message frames and empty turns', () => {

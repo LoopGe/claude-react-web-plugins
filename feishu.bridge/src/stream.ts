@@ -9,20 +9,16 @@ export function chunkText(text: string, max = 4000): string[] {
 
 /** Subscribes to a native session's outbound event stream (`sessions.event`)
  *  and aggregates assistant text into a final reply, emitted on turn end
- *  (`result` frame). The reply is emitted once per turn via `onReply`; the
- *  caller delivers it to whichever Feishu chat triggered the turn (`chatId`
- *  is settable so a single router can follow a re-bound chat). */
+ *  (`result` frame). Each result is emitted once per turn via
+ *  `onReply(text, sessionId)`; the caller correlates the reply back to the
+ *  Feishu chat that sourced that session's turn. */
 export class StreamRouter {
-  /** The Feishu chat a completed reply should be delivered to. Set by the
-   *  orchestrator when a chat's message is routed. */
-  chatId = ''
-
   private claudeLine = ''
   private attachedSession: string | null = null
 
   constructor(
     private readonly callHost: (m: string, p?: any) => Promise<any>,
-    private readonly opts: { onReply: (text: string) => void },
+    private readonly opts: { onReply: (text: string, sessionId: string) => void },
   ) {}
 
   async attach(sessionId: string): Promise<void> {
@@ -43,7 +39,7 @@ export class StreamRouter {
    *  blocks; on a `result` frame, emits the accumulated reply and resets. */
   handleSessionEvent(ev: unknown): void {
     if (!ev || typeof ev !== 'object') return
-    const e = ev as { kind?: string; message?: { type?: string; message?: { content?: unknown } } }
+    const e = ev as { kind?: string; sessionId?: string; message?: { type?: string; message?: { content?: unknown } } }
     if (e.kind !== 'message') return
     const message = e.message
     if (!message) return
@@ -56,8 +52,8 @@ export class StreamRouter {
         }
       }
     } else if (message.type === 'result') {
-      if (this.claudeLine) {
-        this.opts.onReply(this.claudeLine.trim())
+      if (this.claudeLine && typeof e.sessionId === 'string') {
+        this.opts.onReply(this.claudeLine.trim(), e.sessionId)
         this.claudeLine = ''
       }
     }

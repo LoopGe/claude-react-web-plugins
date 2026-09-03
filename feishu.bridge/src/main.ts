@@ -57,7 +57,13 @@ export interface FeishuPluginOptions {
  *  wires bot → bridge → stream, and starts the Feishu long connection when
  *  appId/appSecret are present. */
 export function createPlugin(options: FeishuPluginOptions = {}): PluginHandlers {
-  const callHost = options.callHost ?? globalCallHost()
+  // Resolve the host call lazily per call: in `main()`, createPlugin() runs
+  // BEFORE setupRuntime() assigns globalThis.__callHost, so an eager capture
+  // would grab the throwing placeholder. Looking it up at each host call
+  // guarantees Bridge/StreamRouter talk to the real host once the loop is up.
+  const callHost: HostCall =
+    options.callHost ??
+    ((m: string, p?: unknown) => globalCallHost()(m, p))
   const makeBot: BotFactory = options.createBot ?? ((opts: BotOpts) => new FeishuBot(opts))
   let state: { bot: FeishuBot; bridge: Bridge; stream: StreamRouter } | null = null
   let appConfigured = false
@@ -76,9 +82,13 @@ export function createPlugin(options: FeishuPluginOptions = {}): PluginHandlers 
         groupOnly: config.groupOnly ?? false,
       })
       const bridge = new Bridge(callHost, config.sessionId)
+      // Correlate a completed session turn back to the chat that sourced it.
+      // Each session serves (at most) the chats routed to it; the map records
+      // which chat last triggered each session's turn.
+      const chatForSession = new Map<string, string>()
       const stream = new StreamRouter(callHost, {
-        onReply: (text) => {
-          const chatId = stream.chatId
+        onReply: (text, sessionId) => {
+          const chatId = chatForSession.get(sessionId)
           if (!chatId) return
           for (const chunk of chunkText(text)) {
             void bot.replyText(chatId, chunk).catch(() => {})
@@ -86,14 +96,19 @@ export function createPlugin(options: FeishuPluginOptions = {}): PluginHandlers 
         },
       })
       bot.onMessage = (m): void => {
-        void bridge.route(m).then((res) => {
-          if ('error' in res) {
-            void bot.replyText(m.chatId, res.error).catch(() => {})
-            return
-          }
-          stream.chatId = m.chatId
-          void stream.attach(res.sessionId)
-        })
+        void bridge
+          .route(m)
+          .then((res) => {
+            if ('error' in res) {
+              void bot.replyText(m.chatId, res.error).catch(() => {})
+              return
+            }
+            chatForSession.set(res.sessionId, m.chatId)
+            void stream.attach(res.sessionId)
+          })
+          .catch(() => {
+            void bot.replyText(m.chatId, 'Bridge error: could not forward the message.').catch(() => {})
+          })
       }
       state = { bot, bridge, stream }
 
