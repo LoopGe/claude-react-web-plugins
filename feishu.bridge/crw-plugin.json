@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 1,
+  "id": "feishu.bridge",
+  "name": "Feishu Bridge",
+  "description": "Bridge a Feishu/Lark chat to a native Claude session",
+  "version": "0.1.0",
+  "publisher": "feishu-bridge",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.6.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": ["sessions.read", "sessions.send", "storage", "secrets.read", "secrets.write"],
+  "contributes": {
+    "commands": [
+      { "id": "feishu.bridge.status", "title": "Feishu Bridge: Status", "category": "global", "icon": "info" }
+    ],
+    "configuration": {
+      "properties": [
+        { "key": "feishu.bridge.appId", "type": "string", "title": "Feishu App ID" },
+        { "key": "feishu.bridge.appSecret", "type": "string", "title": "Feishu App Secret" },
+        { "key": "feishu.bridge.allowChats", "type": "array", "items": "string", "title": "Allowed chat IDs" },
+        { "key": "feishu.bridge.groupOnly", "type": "boolean", "title": "Group chat only", "default": false },
+        { "key": "feishu.bridge.sessionId", "type": "string", "title": "Default bound native session id" }
+      ]
+    }
+  }
+}
