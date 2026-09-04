@@ -1,5 +1,11 @@
 {
   "name": "Feishu Bridge",
-  "url": "https://github.com/LoopGe/claude-react-web-plugins",
-  "plugins": [{ "id": "feishu.bridge", "dir": "feishu.bridge" }]
+  "appPlugins": [
+    {
+      "name": "feishu.bridge",
+      "dir": "feishu.bridge",
+      "description": "Bridge a Feishu/Lark chat to a native Claude session",
+      "version": "0.1.0"
+    }
+  ]
 }
