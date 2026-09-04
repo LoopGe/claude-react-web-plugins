@@ -1,5 +1,5 @@
 {
   "name": "Feishu Bridge",
-  "url": "https://github.com/your-org/feishu-bridge-plugin",
+  "url": "https://github.com/LoopGe/claude-react-web-plugins",
   "plugins": [{ "id": "feishu.bridge", "dir": "feishu.bridge" }]
 }
