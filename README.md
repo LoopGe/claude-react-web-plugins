@@ -3,8 +3,8 @@
 Marketplace source of App Plugins for [claude-react-web](https://github.com/LoopGe/claude-react-web).
 
 Plugin catalog lives under **`plugins/`** — to add it as a marketplace in claude-react-web,
-add this repository URL and use `subdir: plugins` (identical to adding the official
-claude-react-web marketplace).
+just add this repository URL in the App Plugin Marketplace. The `plugins/` content subfolder
+is auto-detected server-side, so no `subdir` is needed.
 
 ## Plugins
 
