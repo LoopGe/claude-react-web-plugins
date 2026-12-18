@@ -1,3 +1,4 @@
+import { createRequire } from 'module'; import { fileURLToPath as __crwFileURLToPath } from 'node:url'; import { dirname as __crwDirname } from 'node:path'; const require = createRequire(import.meta.url); const __filename = __crwFileURLToPath(import.meta.url); const __dirname = __crwDirname(__filename);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -125840,6 +125841,9 @@ var FeishuBot = class {
     const create = this.opts.createChannel ?? import_node_sdk.createLarkChannel;
     const channel = create({ appId: this.opts.appId, appSecret: this.opts.appSecret });
     channel.on("message", (raw) => {
+      const botOpenId = channel.botIdentity?.openId;
+      if (botOpenId !== void 0 && raw.senderId === botOpenId)
+        return;
       const m = normalizeMessage(raw);
       if (!isAllowed(m.chatId, this.opts.allowChats, this.opts.groupOnly, m))
         return;
@@ -125867,26 +125871,33 @@ var FeishuBot = class {
 
 // src/bridge.ts
 var Bridge = class {
-  constructor(callHost, defaultSessionId) {
-    this.callHost = callHost;
+  constructor(host, defaultSessionId) {
+    this.host = host;
     this.defaultSessionId = defaultSessionId;
   }
   async getSessionId(chatId) {
-    const r = await this.callHost("storage.get", { scope: "workspace", key: `mapping:${chatId}` });
-    return r?.value ?? null;
+    const r = await this.host.storage.get("workspace", `mapping:${chatId}`);
+    return "value" in r && typeof r.value === "string" && r.value.length > 0 ? r.value : null;
   }
   async setMapping(chatId, sessionId) {
-    await this.callHost("storage.set", { scope: "workspace", key: `mapping:${chatId}`, value: sessionId });
+    await this.host.storage.set("workspace", `mapping:${chatId}`, sessionId);
   }
-  /** Route an inbound Feishu message to its native session. Returns the
-   *  resolved sessionId on success (so the caller can subscribe the stream),
-   *  or `{ error }` with a human-readable reply when nothing is bound. */
-  async route(m) {
-    const sessionId = await this.getSessionId(m.chatId) ?? this.defaultSessionId ?? null;
-    if (!sessionId)
-      return { error: "No session is bound to this chat. Bind one first." };
-    await this.callHost("sessions.send", { sessionId, text: m.text });
+  /** Resolve the native session serving `chatId` (stored mapping, else the
+   *  configured default). Returns `{ error }` with a human-readable reply when
+   *  nothing is bound. */
+  async resolveSession(chatId) {
+    const sessionId = await this.getSessionId(chatId) ?? this.defaultSessionId ?? null;
+    if (!sessionId) {
+      return {
+        error: "No session is bound to this chat. Set a default session id in the Feishu Bridge plugin settings."
+      };
+    }
     return { sessionId };
+  }
+  /** Forward one inbound chat message into `sessionId`. Throws when the host
+   *  rejects the send (session not live, permission denied, …). */
+  async send(sessionId, text) {
+    await this.host.session.send(sessionId, text);
   }
 };
 
@@ -125899,61 +125910,149 @@ function chunkText(text, max = 4e3) {
     out.push(text.slice(i, i + max));
   return out;
 }
+var SESSION_CLOSED_REPLY = "The bound session was closed before the assistant replied.";
+function asRecord(value) {
+  return value !== null && typeof value === "object" ? value : null;
+}
+function assistantText(message) {
+  const frame = asRecord(message);
+  const inner = asRecord(frame?.message);
+  const content = inner?.content;
+  if (!Array.isArray(content))
+    return "";
+  const parts = [];
+  for (const block of content) {
+    const b = asRecord(block);
+    if (b?.type === "text" && typeof b.text === "string")
+      parts.push(b.text);
+  }
+  return parts.join("\n").trim();
+}
+function errorDetail(message, collected, resultText) {
+  if (resultText)
+    return resultText;
+  const errors = message.errors;
+  if (Array.isArray(errors)) {
+    const joined = errors.filter((e) => typeof e === "string").join("; ").trim();
+    if (joined)
+      return joined;
+  }
+  const subtype = message.subtype;
+  if (typeof subtype === "string" && subtype.length > 0 && subtype !== "success")
+    return subtype;
+  return collected;
+}
+function buildReply(message, collected, resultText) {
+  if (message.is_error === true) {
+    const detail = errorDetail(message, collected, resultText);
+    return detail ? `The assistant reported an error: ${detail}` : "The assistant reported an error.";
+  }
+  if (collected)
+    return collected;
+  if (resultText)
+    return resultText;
+  return "The assistant finished this turn without a text reply.";
+}
 var StreamRouter = class {
-  constructor(callHost, opts) {
-    this.callHost = callHost;
+  constructor(opts) {
     this.opts = opts;
   }
-  claudeLine = "";
-  attachedSession = null;
-  async attach(sessionId) {
-    if (this.attachedSession === sessionId)
-      return;
-    if (this.attachedSession)
-      await this.unsubscribe(this.attachedSession);
-    const r = await this.callHost("sessions.subscribe", { sessionId });
-    if (r?.ok)
-      this.attachedSession = sessionId;
+  sessions = /* @__PURE__ */ new Map();
+  disposed = false;
+  /** Subscribe to `sessionId` once per live incarnation. The subscription is
+   *  kept across inbound messages (re-subscribing every message would
+   *  accumulate host EffectScope entries); a `session-ended` event clears the
+   *  handle so the next message subscribes again after the session resumes. */
+  attach(sessionId) {
+    if (this.disposed)
+      return { ok: false, error: "bridge is not active" };
+    const existing = this.sessions.get(sessionId);
+    if (existing?.handle)
+      return { ok: true };
+    const res = this.opts.subscribe(sessionId, (event) => this.handleSessionEvent(event));
+    if (!res.ok) {
+      this.sessions.delete(sessionId);
+      return res;
+    }
+    const state = existing ?? { handle: null, text: [], pendingChats: [] };
+    state.handle = res;
+    this.sessions.set(sessionId, state);
+    return { ok: true };
   }
-  async detach() {
-    if (this.attachedSession)
-      await this.unsubscribe(this.attachedSession);
-    this.attachedSession = null;
-    this.claudeLine = "";
+  /** Record the chat waiting for the next completed turn of `sessionId`. */
+  enqueue(sessionId, chatId) {
+    let state = this.sessions.get(sessionId);
+    if (!state) {
+      state = { handle: null, text: [], pendingChats: [] };
+      this.sessions.set(sessionId, state);
+    }
+    state.pendingChats.push(chatId);
   }
-  /** Handler for the host's `sessions.event` inbound notification (a
-   *  `{ kind:'message', sessionId, message }` frame). Appends assistant text
-   *  blocks; on a `result` frame, emits the accumulated reply and resets. */
-  handleSessionEvent(ev) {
-    if (!ev || typeof ev !== "object")
+  /** Undo the most recent `enqueue` for `chatId` (the send failed). */
+  cancelEnqueue(sessionId, chatId) {
+    const state = this.sessions.get(sessionId);
+    if (!state)
       return;
-    const e = ev;
-    if (e.kind !== "message")
+    const index = state.pendingChats.lastIndexOf(chatId);
+    if (index !== -1)
+      state.pendingChats.splice(index, 1);
+  }
+  /** Handler for `ctx.session.subscribe` events of one session. */
+  handleSessionEvent(event) {
+    if (!event || typeof event.sessionId !== "string")
       return;
-    const message = e.message;
+    if (event.kind === "session-ended") {
+      const state2 = this.sessions.get(event.sessionId);
+      if (!state2)
+        return;
+      this.sessions.delete(event.sessionId);
+      for (const chatId2 of state2.pendingChats) {
+        this.opts.onReply(chatId2, SESSION_CLOSED_REPLY);
+      }
+      return;
+    }
+    const state = this.sessions.get(event.sessionId);
+    if (!state)
+      return;
+    if (event.kind === "transcript-rebased") {
+      state.text = [];
+      return;
+    }
+    if (event.kind !== "message")
+      return;
+    const message = asRecord(event.message);
     if (!message)
       return;
+    if (message.parent_tool_use_id != null)
+      return;
     if (message.type === "assistant") {
-      const content = message.message?.content;
-      if (Array.isArray(content)) {
-        for (const block of content) {
-          const b = block;
-          if (b?.type === "text" && typeof b.text === "string")
-            this.claudeLine += b.text;
-        }
-      }
-    } else if (message.type === "result") {
-      if (this.claudeLine && typeof e.sessionId === "string") {
-        this.opts.onReply(this.claudeLine.trim(), e.sessionId);
-        this.claudeLine = "";
-      }
+      const text = assistantText(message);
+      if (text)
+        state.text.push(text);
+      return;
     }
+    if (message.type !== "result")
+      return;
+    if (typeof message.local_command === "string" && message.local_command.length > 0) {
+      state.text = [];
+      return;
+    }
+    const collected = state.text.join("\n\n").trim();
+    state.text = [];
+    const chatId = state.pendingChats.shift();
+    if (!chatId)
+      return;
+    const resultText = typeof message.result === "string" ? message.result.trim() : "";
+    this.opts.onReply(chatId, buildReply(message, collected, resultText));
   }
-  async unsubscribe(sessionId) {
-    try {
-      await this.callHost("sessions.unsubscribe", { sessionId });
-    } catch {
+  /** Release every subscription and drop all turn state. Idempotent. */
+  dispose() {
+    this.disposed = true;
+    for (const state of this.sessions.values()) {
+      state.handle?.unsubscribe();
+      state.handle = null;
     }
+    this.sessions.clear();
   }
 };
 
@@ -125964,63 +126063,6 @@ function statusText(state) {
   if (state.connected)
     return "Feishu Bridge is connected and listening.";
   return "Feishu Bridge is configured but the bot is stopped.";
-}
-
-// src/runtime.ts
-import readline from "node:readline";
-function dispatchInbound(msg, handlers) {
-  if (!msg || typeof msg !== "object")
-    return;
-  if ("method" in msg && msg.method === "sessions.event") {
-    handlers.onSessionEvent(msg.params);
-  }
-}
-function setupRuntime(handlers) {
-  const pending = /* @__PURE__ */ new Map();
-  let nextId = 1;
-  const rl = readline.createInterface({ input: process.stdin });
-  const send = (msg) => {
-    process.stdout.write(JSON.stringify(msg) + "\n");
-  };
-  const callHost = (method, params) => new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    send({ jsonrpc: "2.0", id, method, params });
-  });
-  rl.on("line", (line) => {
-    let msg;
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      return;
-    }
-    if (!msg || typeof msg !== "object")
-      return;
-    if ("id" in msg && ("result" in msg || "error" in msg)) {
-      const p = pending.get(msg.id);
-      if (!p)
-        return;
-      pending.delete(msg.id);
-      if (msg.error)
-        p.reject(new Error(msg.error.message));
-      else
-        p.resolve(msg.result);
-      return;
-    }
-    if ("method" in msg) {
-      if (!("id" in msg)) {
-        dispatchInbound(msg, handlers);
-        return;
-      }
-      const handler = handlers[msg.method];
-      Promise.resolve(handler ? handler(msg.params) : void 0).then(
-        (result) => send({ jsonrpc: "2.0", id: msg.id, result: result ?? null }),
-        (err) => send({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: err.message } })
-      );
-    }
-  });
-  globalThis.__callHost = callHost;
-  return { callHost };
 }
 
 // src/main.ts
@@ -126039,146 +126081,96 @@ function readConfig(configuration) {
     sessionId: asString(configuration["feishu.bridge.sessionId"])
   };
 }
-function globalCallHost() {
-  const g = globalThis;
-  if (!g.__callHost)
-    return async () => {
-      throw new Error("host not connected");
-    };
-  return g.__callHost;
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
 }
 function createPlugin(options = {}) {
-  const callHost = options.callHost ?? ((m, p) => globalCallHost()(m, p));
   const makeBot = options.createBot ?? ((opts) => new FeishuBot(opts));
-  let state = null;
-  let appConfigured = false;
+  let active = null;
   return {
-    activate: async (params) => {
-      const raw = (params && typeof params === "object" && params.configuration) ?? {};
-      const config = readConfig(raw);
-      appConfigured = Boolean(config.appId && config.appSecret);
+    activate: async (ctx) => {
+      const config = readConfig(await ctx.config.get());
+      const appConfigured = Boolean(config.appId && config.appSecret);
       const bot = makeBot({
         appId: config.appId ?? "",
         appSecret: config.appSecret ?? "",
         allowChats: config.allowChats ?? [],
         groupOnly: config.groupOnly ?? false
       });
-      const bridge = new Bridge(callHost, config.sessionId);
-      const chatForSession = /* @__PURE__ */ new Map();
-      const stream = new StreamRouter(callHost, {
-        onReply: (text, sessionId) => {
-          const chatId = chatForSession.get(sessionId);
-          if (!chatId)
-            return;
-          for (const chunk of chunkText(text)) {
-            void bot.replyText(chatId, chunk).catch(() => {
-            });
-          }
-        }
-      });
-      bot.onMessage = (m) => {
-        void bridge.route(m).then((res) => {
-          if ("error" in res) {
-            void bot.replyText(m.chatId, res.error).catch(() => {
-            });
-            return;
-          }
-          chatForSession.set(res.sessionId, m.chatId);
-          void stream.attach(res.sessionId);
-        }).catch(() => {
-          void bot.replyText(m.chatId, "Bridge error: could not forward the message.").catch(() => {
+      const bridge = new Bridge({ storage: ctx.storage, session: ctx.session }, config.sessionId);
+      const replySafe = (chatId, text) => {
+        for (const chunk of chunkText(text)) {
+          void bot.replyText(chatId, chunk).catch(() => {
           });
+        }
+      };
+      const stream = new StreamRouter({
+        subscribe: (sessionId, onEvent) => ctx.session.subscribe(sessionId, onEvent),
+        onReply: replySafe
+      });
+      let disposed = false;
+      const dispose = async () => {
+        if (disposed)
+          return;
+        disposed = true;
+        stream.dispose();
+        await bot.stop().catch(() => {
         });
       };
-      state = { bot, bridge, stream };
-      if (appConfigured) {
-        await bot.start().catch(() => {
+      const forwardFailed = (err) => `Bridge error: could not forward the message: ${errorMessage(err)}`;
+      const handleInbound = async (m) => {
+        const resolved = await bridge.resolveSession(m.chatId);
+        if ("error" in resolved) {
+          replySafe(m.chatId, resolved.error);
+          return;
+        }
+        const attached = stream.attach(resolved.sessionId);
+        if (!attached.ok) {
+          replySafe(m.chatId, `Bridge error: ${attached.error}`);
+          return;
+        }
+        stream.enqueue(resolved.sessionId, m.chatId);
+        try {
+          await bridge.send(resolved.sessionId, m.text);
+        } catch (err) {
+          stream.cancelEnqueue(resolved.sessionId, m.chatId);
+          replySafe(m.chatId, forwardFailed(err));
+        }
+      };
+      let inbound = Promise.resolve();
+      bot.onMessage = (m) => {
+        inbound = inbound.then(async () => {
+          try {
+            await handleInbound(m);
+          } catch (err) {
+            replySafe(m.chatId, forwardFailed(err));
+          }
         });
-      }
-      return { ok: true };
-    },
-    executeCommand: async (params) => {
-      const { invocationId, commandId } = params ?? {};
-      if (commandId === "feishu.bridge.status") {
-        return {
-          type: "notification",
-          invocationId: invocationId ?? "",
-          level: "info",
-          title: "Feishu Bridge",
-          content: { kind: "text", text: statusText({ connected: !!state?.bot?.started, appConfigured }) }
-        };
-      }
-      return {
+      };
+      active = { dispose };
+      ctx.effect(() => () => dispose(), "feishu-bridge");
+      ctx.commands.register("status", (context) => ({
         type: "notification",
-        invocationId: invocationId ?? "",
-        level: "warn",
-        content: { kind: "text", text: `Unknown command: ${commandId}` }
-      };
+        invocationId: context.invocationId,
+        level: "info",
+        title: "Feishu Bridge",
+        content: { kind: "text", text: statusText({ connected: bot.started, appConfigured }) }
+      }));
+      if (appConfigured) {
+        await bot.start().catch((err) => {
+          ctx.log.warn(`Feishu bot failed to start: ${errorMessage(err)}`);
+        });
+      }
     },
     deactivate: async () => {
-      if (state?.bot)
-        await state.bot.stop().catch(() => {
-        });
-      if (state?.stream)
-        await state.stream.detach().catch(() => {
-        });
-      state = null;
-      return { ok: true };
-    },
-    onSessionEvent: (params) => {
-      state?.stream.handleSessionEvent(params);
+      const current = active;
+      active = null;
+      await current?.dispose();
     }
   };
 }
-function main() {
-  if (process.env.NODE_ENV !== "test") {
-    setupRuntime(createPlugin());
-  }
-}
-main();
+var main_default = createPlugin();
 export {
   createPlugin,
-  main
+  main_default as default
 };
-/*! Bundled license information:
-
-mime-db/index.js:
-  (*!
-   * mime-db
-   * Copyright(c) 2014 Jonathan Ong
-   * Copyright(c) 2015-2022 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-mime-types/index.js:
-  (*!
-   * mime-types
-   * Copyright(c) 2014 Jonathan Ong
-   * Copyright(c) 2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-axios/dist/node/axios.cjs:
-  (*! Axios v1.20.0 Copyright (c) 2026 Matt Zabriskie and contributors *)
-
-long/umd/index.js:
-  (**
-   * @license
-   * Copyright 2009 The Closure Library Authors
-   * Copyright 2020 Daniel Wirtz / The long.js Authors.
-   *
-   * Licensed under the Apache License, Version 2.0 (the "License");
-   * you may not use this file except in compliance with the License.
-   * You may obtain a copy of the License at
-   *
-   *     http://www.apache.org/licenses/LICENSE-2.0
-   *
-   * Unless required by applicable law or agreed to in writing, software
-   * distributed under the License is distributed on an "AS IS" BASIS,
-   * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   * See the License for the specific language governing permissions and
-   * limitations under the License.
-   *
-   * SPDX-License-Identifier: Apache-2.0
-   *)
-*/

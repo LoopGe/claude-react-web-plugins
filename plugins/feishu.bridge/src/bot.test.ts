@@ -136,3 +136,32 @@ function userTextMsg(chatId: string, text: string): NormalizedMessage {
     createTime: Date.now(),
   }
 }
+describe('FeishuBot self-message filter', () => {
+  it('drops messages sent by the bot itself', async () => {
+    const handlers: Record<string, (m: any) => void> = {}
+    const fakeChannel = {
+      botIdentity: { openId: 'ou_bot', name: 'Bridge Bot' },
+      on: (name: string, h: (m: any) => void) => { handlers[name] = h; return () => {} },
+      connect: async () => {},
+      send: vi.fn(async () => ({ messageId: 'om_x' })),
+      disconnect: async () => {},
+    } as unknown as LarkChannel
+    const bot = new FeishuBot({
+      appId: 'app', appSecret: 'test-only', allowChats: [], groupOnly: false,
+      createChannel: () => fakeChannel,
+    })
+    const received: BridgeMessage[] = []
+    bot.onMessage = (m) => received.push(m)
+    await bot.start()
+    const base = {
+      messageId: 'om_1', chatId: 'oc_1', chatType: 'p2p' as const,
+      content: 'hi', rawContentType: 'text', resources: [], mentions: [],
+      mentionAll: false, mentionedBot: false, createTime: 0,
+    }
+    handlers['message']({ ...base, senderId: 'ou_bot' })
+    expect(received).toHaveLength(0)
+    handlers['message']({ ...base, messageId: 'om_2', senderId: 'ou_user' })
+    expect(received).toHaveLength(1)
+    await bot.stop()
+  })
+})

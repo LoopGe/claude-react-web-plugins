@@ -64,6 +64,9 @@ export class FeishuBot {
     const create = this.opts.createChannel ?? createLarkChannel
     const channel = create({ appId: this.opts.appId, appSecret: this.opts.appSecret })
     channel.on('message', (raw) => {
+      // Never answer the bot's own messages (some tenants echo them back).
+      const botOpenId = channel.botIdentity?.openId
+      if (botOpenId !== undefined && raw.senderId === botOpenId) return
       const m = normalizeMessage(raw)
       if (!isAllowed(m.chatId, this.opts.allowChats, this.opts.groupOnly, m)) return
       this.onMessage?.(m)
