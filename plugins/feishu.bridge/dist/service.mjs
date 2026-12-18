@@ -126108,6 +126108,8 @@ function createPlugin(options = {}) {
         subscribe: (sessionId, onEvent) => ctx.session.subscribe(sessionId, onEvent),
         onReply: replySafe
       });
+      if (config.sessionId)
+        ctx.sessionBadges.set("feishu", config.sessionId);
       let disposed = false;
       const dispose = async () => {
         if (disposed)
@@ -126124,6 +126126,7 @@ function createPlugin(options = {}) {
           replySafe(m.chatId, resolved.error);
           return;
         }
+        ctx.sessionBadges.set("feishu", resolved.sessionId);
         const attached = stream.attach(resolved.sessionId);
         if (!attached.ok) {
           replySafe(m.chatId, `Bridge error: ${attached.error}`);

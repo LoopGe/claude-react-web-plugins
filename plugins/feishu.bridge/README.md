@@ -4,9 +4,10 @@ App Plugin for [claude-react-web](https://github.com/your-org/claude-react-web) 
 Feishu/Lark chat to a native Claude session. You message the bot in Feishu; your text is
 forwarded into a native Claude session; the assistant's reply is sent back to the Feishu chat.
 
-This is manifest v2 (in-process server half, plugin API `^2.6.0`). It needs the host's
-`ctx.session.subscribe` outbound event stream (added in plugin API 2.6), so older hosts reject
-it as `incompatible`.
+This is manifest v2 (in-process server half, plugin API `^2.7.0`). It needs the host's
+`ctx.session.subscribe` outbound event stream (added in plugin API 2.6) and sidebar session
+badges via `ctx.sessionBadges` (added in plugin API 2.7), so older hosts reject it as
+`incompatible`.
 
 ## What it does
 
@@ -25,6 +26,11 @@ Feishu chat ◀─ reply ─ bot.replyText ◀─ StreamRouter ◀─ ctx.sessio
   the bridge did not trigger (for example web-UI messages in the same session) are ignored only
   when no pending bridge message exists, so a shared session can misattribute replies.
 - Long replies are split into ≤4000-char messages.
+- Bound sessions carry a **Feishu badge** on their sidebar session row (the
+  configured default session on activation, plus every session a routed chat
+  resolves to). Badges are ephemeral view state; per-chat mappings persisted in
+  storage but never routed since the last reload are not marked until a chat
+  hits them.
 - The bound session must be **live** (not dormant). When the session is unloaded the
   subscription ends; the bridge re-subscribes on the next inbound message. If the session is not
   live at that moment the chat receives an error reply.

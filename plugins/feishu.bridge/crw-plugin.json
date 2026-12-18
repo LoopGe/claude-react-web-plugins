@@ -4,16 +4,24 @@
   "id": "feishu.bridge",
   "name": "Feishu Bridge",
   "description": "Bridge a Feishu/Lark chat to a native Claude session",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "feishu-bridge",
   "license": "MIT",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.6.0", "node": ">=20" },
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.7.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs" },
   "activationEvents": ["onStartup"],
   "permissions": ["sessions.read", "sessions.send", "storage"],
   "contributes": {
     "commands": [
       { "id": "feishu.bridge.status", "title": "Feishu Bridge: Status", "category": "global", "icon": "info" }
+    ],
+    "sessionBadges": [
+      {
+        "id": "feishu",
+        "title": { "en": "Bound to Feishu", "zh": "已绑定飞书" },
+        "icon": "icon.svg",
+        "order": 10
+      }
     ],
     "configuration": {
       "properties": [

@@ -10,7 +10,7 @@ is auto-detected server-side, so no `subdir` is needed.
 
 | Plugin | Description |
 |---|---|
-| [`feishu.bridge`](plugins/feishu.bridge/README.md) | Bridge a Feishu/Lark chat to a native Claude session (manifest v2, plugin API 2.6). |
+| [`feishu.bridge`](plugins/feishu.bridge/README.md) | Bridge a Feishu/Lark chat to a native Claude session (manifest v2, plugin API 2.7). |
 
 ## Layout
 
@@ -24,4 +24,4 @@ Every plugin ships a `crw-plugin.json` (manifest) + prebuilt ESM `dist/service.m
 own subdirectory under `plugins/`. The catalog lists each one; install from the claude-react-web
 App Plugin Marketplace UI.
 
-New plugins are built against the host App Plugin API. `feishu.bridge` requires the host `ctx.session.subscribe` outbound session event stream (plugin API 2.6).
+New plugins are built against the host App Plugin API. `feishu.bridge` requires the host `ctx.session.subscribe` outbound session event stream and `ctx.sessionBadges` sidebar badges (plugin API 2.7).

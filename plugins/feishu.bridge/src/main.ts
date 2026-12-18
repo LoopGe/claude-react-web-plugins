@@ -18,6 +18,10 @@ export interface FeishuPluginContext {
       onEvent: (event: BridgeSessionEvent) => void,
     ): SessionSubscribeResult
   }
+  sessionBadges: {
+    set(badgeId: string, sessionId: string): void
+    clear(badgeId: string, sessionId?: string): void
+  }
   commands: {
     register(commandId: string, handler: (context: { invocationId: string }) => unknown): void
   }
@@ -106,6 +110,9 @@ export function createPlugin(options: FeishuPluginOptions = {}): FeishuPluginMod
         subscribe: (sessionId, onEvent) => ctx.session.subscribe(sessionId, onEvent),
         onReply: replySafe,
       })
+      // Mark the configured default session as Feishu-bound (the badge follows
+      // every chat falling back to it; routed per-chat mappings mark theirs below).
+      if (config.sessionId) ctx.sessionBadges.set('feishu', config.sessionId)
 
       let disposed = false
       const dispose = async (): Promise<void> => {
@@ -126,6 +133,7 @@ export function createPlugin(options: FeishuPluginOptions = {}): FeishuPluginMod
           replySafe(m.chatId, resolved.error)
           return
         }
+        ctx.sessionBadges.set('feishu', resolved.sessionId)
         const attached = stream.attach(resolved.sessionId)
         if (!attached.ok) {
           replySafe(m.chatId, `Bridge error: ${attached.error}`)

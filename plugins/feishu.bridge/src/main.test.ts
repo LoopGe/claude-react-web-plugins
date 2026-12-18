@@ -27,6 +27,7 @@ function makeCtx(options: {
   const listeners = new Map<string, (event: BridgeSessionEvent) => void>()
   const callOrder: string[] = []
   const unsubscribes: Array<ReturnType<typeof vi.fn>> = []
+  const badgeSets: Array<{ badgeId: string; sessionId: string }> = []
 
   const send = vi.fn(async (sessionId: string, text: string) => {
     callOrder.push(`send:${sessionId}`)
@@ -51,6 +52,10 @@ function makeCtx(options: {
       },
     },
     session: { send, subscribe },
+    sessionBadges: {
+      set: (badgeId: string, sessionId: string) => { badgeSets.push({ badgeId, sessionId }) },
+      clear: () => {},
+    },
     commands: { register: (id, handler) => { handlers.set(id, handler) } },
     effect: (execute) => {
       const cleanup = execute()
@@ -69,6 +74,7 @@ function makeCtx(options: {
     send,
     subscribe,
     unsubscribes,
+    badgeSets,
     callOrder,
     emit(event: BridgeSessionEvent) {
       listeners.get(event.sessionId)?.(event)
@@ -137,6 +143,7 @@ describe('createPlugin (v2)', () => {
     const plugin = createPlugin({ createBot: () => bot })
     await plugin.activate(api.ctx)
     expect(stub.started).toBe(false) // no credentials → long connection not started
+    expect(api.badgeSets).toContainEqual({ badgeId: 'feishu', sessionId: 'ds' })
 
     stub.onMessage!(message('oc_a', 'hello'))
     await vi.waitFor(() => expect(api.send).toHaveBeenCalledWith('ds', 'hello'))
@@ -158,6 +165,18 @@ describe('createPlugin (v2)', () => {
     api.emit(result('ds'))
     await vi.waitFor(() => expect(replies.length).toBe(2))
     expect(replies[1]).toEqual({ chatId: 'oc_a', text: 'second' })
+  })
+
+  it('marks the bound session with the feishu session badge', async () => {
+    const { bot, stub } = makeBotStub()
+    const api = makeCtx({ config: { 'feishu.bridge.sessionId': 'ds' } })
+    api.store.set('mapping:oc_m', 's_other')
+    const plugin = createPlugin({ createBot: () => bot })
+    await plugin.activate(api.ctx)
+    expect(api.badgeSets).toContainEqual({ badgeId: 'feishu', sessionId: 'ds' })
+    stub.onMessage!(message('oc_m', 'hello'))
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledWith('s_other', 'hello'))
+    expect(api.badgeSets).toContainEqual({ badgeId: 'feishu', sessionId: 's_other' })
   })
 
   it('reports an error when the bound session is not live', async () => {
@@ -201,6 +220,7 @@ describe('createPlugin (v2)', () => {
     await vi.waitFor(() => expect(replies.length).toBe(1))
     expect(replies[0].text).toMatch(/no session is bound/i)
     expect(api.send).not.toHaveBeenCalled()
+    expect(api.badgeSets).toEqual([])
   })
 
   it('deactivate stops the bot and releases subscriptions', async () => {
