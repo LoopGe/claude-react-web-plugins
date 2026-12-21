@@ -4,32 +4,78 @@
   "id": "feishu.bridge",
   "name": "Feishu Bridge",
   "description": "Bridge a Feishu/Lark chat to a native Claude session",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "feishu-bridge",
   "license": "MIT",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.7.0", "node": ">=20" },
-  "runtime": { "service": "dist/service.mjs" },
-  "activationEvents": ["onStartup"],
-  "permissions": ["sessions.read", "sessions.send", "storage"],
+  "engines": {
+    "claudeReactWeb": "^0.8.0",
+    "pluginApi": "^2.7.0",
+    "node": ">=20"
+  },
+  "runtime": {
+    "service": "dist/service.mjs"
+  },
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "sessions.read",
+    "sessions.send",
+    "storage"
+  ],
   "contributes": {
     "commands": [
-      { "id": "feishu.bridge.status", "title": "Feishu Bridge: Status", "category": "global", "icon": "info" }
+      {
+        "id": "feishu.bridge.status",
+        "title": "Feishu Bridge: Status",
+        "category": "global",
+        "icon": "info"
+      }
     ],
     "sessionBadges": [
       {
         "id": "feishu",
-        "title": { "en": "Bound to Feishu", "zh": "已绑定飞书" },
-        "icon": "icon.svg",
+        "title": {
+          "en": "Bound to Feishu",
+          "zh": "已绑定飞书"
+        },
+        "icon": "assets/icon.svg",
         "order": 10
       }
     ],
     "configuration": {
       "properties": [
-        { "key": "feishu.bridge.appId", "type": "string", "title": "Feishu App ID", "default": "" },
-        { "key": "feishu.bridge.appSecret", "type": "string", "title": "Feishu App Secret", "default": "" },
-        { "key": "feishu.bridge.allowChats", "type": "array", "items": "string", "title": "Allowed chat IDs", "default": [] },
-        { "key": "feishu.bridge.groupOnly", "type": "boolean", "title": "Group chat only", "default": false },
-        { "key": "feishu.bridge.sessionId", "type": "string", "title": "Default bound native session id", "default": "" }
+        {
+          "key": "feishu.bridge.appId",
+          "type": "string",
+          "title": "Feishu App ID",
+          "default": ""
+        },
+        {
+          "key": "feishu.bridge.appSecret",
+          "type": "string",
+          "title": "Feishu App Secret",
+          "default": ""
+        },
+        {
+          "key": "feishu.bridge.allowChats",
+          "type": "array",
+          "items": "string",
+          "title": "Allowed chat IDs",
+          "default": []
+        },
+        {
+          "key": "feishu.bridge.groupOnly",
+          "type": "boolean",
+          "title": "Group chat only",
+          "default": false
+        },
+        {
+          "key": "feishu.bridge.sessionId",
+          "type": "string",
+          "title": "Default bound native session id",
+          "default": ""
+        }
       ]
     }
   }

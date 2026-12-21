@@ -5,7 +5,7 @@
       "name": "feishu.bridge",
       "dir": "feishu.bridge",
       "description": "Bridge a Feishu/Lark chat to a native Claude session",
-      "version": "0.3.0"
+      "version": "0.3.1"
     }
   ]
 }
